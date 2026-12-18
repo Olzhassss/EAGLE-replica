@@ -1,17 +1,16 @@
 """Network support-switch and action contracts shared by all three runtimes.
 
-Keep this module dependency-free and Python 3.7 compatible. Bit i of a slot's
+Keep this module dependency-free: system-Python Mininet imports it too. Bit i of a slot's
 integer action enables support_switches[i]; zero disables every support switch.
 """
 
-from typing import Any, Dict, Sequence, Tuple, Union
+from collections.abc import Sequence
+from typing import Any
 
 NETWORK_SCHEMA_VERSION = 2
 
 
-def resolve_support_counts(
-    value: Union[int, Sequence[int]], domains: int
-) -> Tuple[int, ...]:
+def resolve_support_counts(value: int | Sequence[int], domains: int) -> tuple[int, ...]:
     """Expand a uniform count or validate counts in controller order.
 
     The 62-switch bound keeps categorical action sizes inside signed int64.
@@ -30,14 +29,14 @@ def resolve_support_counts(
     return counts
 
 
-def valid_support_action(controller: Dict[str, Any], action: object) -> bool:
+def valid_support_action(controller: dict[str, Any], action: object) -> bool:
     """Accept only integer bitmasks within a controller's configured action space."""
     return type(action) is int and 0 <= action < (
         1 << len(controller["support_switches"])
     )
 
 
-def validate_support_layout(network: Dict[str, Any]) -> None:
+def validate_support_layout(network: dict[str, Any]) -> None:
     """Validate a versioned network's slot ownership, support lists, and initial masks."""
     if network.get("schema_version") != NETWORK_SCHEMA_VERSION:
         raise ValueError("Expected network schema version 2; regenerate older networks")

@@ -1,4 +1,4 @@
-"""Run and stop the network's Ryu processes using the local Python 3.7 venv."""
+"""Run and stop the network's os-ken controller processes."""
 
 import argparse
 import json
@@ -9,18 +9,18 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from network_schema import validate_support_layout
 
 ROOT = Path(__file__).resolve().parents[1]
-ADDRESS_FILE = ROOT / ".socket"
+ADDRESS_FILE = Path(__file__).resolve().parent / ".socket"
 
 
 class ControllerSupervisor:
-    """Manage the local Ryu processes for the selected network controllers."""
+    """Manage the local controller processes for the selected network controllers."""
 
-    def __init__(self, network_path: Path, selected: Optional[List[str]]) -> None:
+    def __init__(self, network_path: Path, selected: list[str] | None) -> None:
         self.network_path = network_path.resolve()
         network = json.loads(self.network_path.read_text())
         validate_support_layout(network)
@@ -38,28 +38,13 @@ class ControllerSupervisor:
         process = self.processes.get(controller_id)
         if process is not None and process.poll() is None:
             return
-        controller = self.controllers[controller_id]
-        bind_address = controller.get("listen_host", controller["host"])
         env = dict(
             os.environ,
             EAGLE_NETWORK=str(self.network_path),
             EAGLE_CONTROLLER_ID=controller_id,
         )
         self.processes[controller_id] = subprocess.Popen(  # noqa: S603
-            [
-                sys.executable,
-                "-c",
-                "from ryu.cmd.manager import main; main()",
-                "--ofp-listen-host",
-                bind_address,
-                "--ofp-tcp-listen-port",
-                str(controller["openflow_port"]),
-                "--wsapi-host",
-                bind_address,
-                "--wsapi-port",
-                str(controller["http_port"]),
-                "ryu.eagle_controller",
-            ],
+            [sys.executable, "-m", "osken.run"],
             cwd=str(ROOT),
             env=env,
             start_new_session=True,
@@ -77,7 +62,7 @@ class ControllerSupervisor:
             process.kill()
             process.wait()
 
-    def command(self, command: Dict[str, Any]) -> Dict[str, Dict[str, Optional[int]]]:
+    def command(self, command: dict[str, Any]) -> dict[str, dict[str, int | None]]:
         """Restore missing controllers or report each managed process state."""
         operation = command.get("operation")
         if operation == "restore":
@@ -114,8 +99,6 @@ def main() -> None:
         help="Launch only this controller ID on this host",
     )
     args = parser.parse_args()
-    if sys.version_info[:2] != (3, 7) or sys.prefix == sys.base_prefix:
-        parser.error("Launch from the controller's Python 3.7 virtual environment")
     supervisor = ControllerSupervisor(args.network, args.controller)
 
     def stop_on_signal(*_) -> None:
@@ -124,7 +107,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, stop_on_signal)
     address = None
     try:
-        with tempfile.TemporaryDirectory(prefix="eagle-ryu-") as directory:
+        with tempfile.TemporaryDirectory(prefix="eagle-osken-") as directory:
             address = str(Path(directory) / "control.sock")
             with socketserver.UnixStreamServer(address, SupervisorRequest) as server:
                 server.supervisor = supervisor

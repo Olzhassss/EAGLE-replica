@@ -1,4 +1,4 @@
-"""Send commands to the local Mininet session and Ryu supervisor."""
+"""Send commands to the local Mininet session and os-ken supervisor."""
 
 import json
 import socket
@@ -14,7 +14,7 @@ class SocketCommander:
     def __init__(
         self,
         mininet_socket: Path | str | None = None,
-        ryu_socket: Path | str | None = None,
+        osken_socket: Path | str | None = None,
         *,
         discover: bool = True,
     ) -> None:
@@ -22,13 +22,13 @@ class SocketCommander:
         addresses = []
         for override, address_file in (
             (mininet_socket, ROOT / "mininet/.socket"),
-            (ryu_socket, ROOT / ".socket"),
+            (osken_socket, ROOT / "osken/.socket"),
         ):
             address = override
             if address is None and discover and address_file.exists():
                 address = address_file.read_text().strip()
             addresses.append(Path(address) if address else None)
-        self.mininet_socket, self.ryu_socket = addresses
+        self.mininet_socket, self.osken_socket = addresses
 
     def _unix_command(
         self,
@@ -60,8 +60,8 @@ class SocketCommander:
         """Check network identity, restore controllers, and stop managed traffic."""
         if self.status()["network"] != fingerprint:
             raise ValueError("Mininet network differs from the selected network file")
-        if self.ryu_socket:
-            self._unix_command(self.ryu_socket, "restore")
+        if self.osken_socket:
+            self._unix_command(self.osken_socket, "restore")
         self._unix_command(self.mininet_socket, "reset")
 
     def start_traffic(

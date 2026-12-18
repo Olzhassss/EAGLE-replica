@@ -1,17 +1,18 @@
 # EAGLE experiments
 
 EAGLE owns data and network preparation, policy learning, interactive inference,
-and evaluation. It runs directly from the checkout on Python 3.13+.
+and evaluation. It runs directly from the checkout on Python 3.13+, in the root uv
+environment it shares with the [os-ken controllers](../osken/README.md).
 
 ```sh
-uv sync --locked --project EAGLE
-uv run --project EAGLE python -m EAGLE --help
+uv sync --locked
+uv run python -m EAGLE --help
 ```
 
 Run commands from the repository root. `python -m EAGLE <command> --help` shows
-each command's options. With `EAGLE/.venv` activated, omit the `uv run` prefix;
-`make eagle ARGS='<command> ...'` uses the same environment. `pyproject.toml` and
-`uv.lock` are the experiment environment's dependency definition and lockfile.
+each command's options. With `.venv` activated, omit the `uv run` prefix;
+`make eagle ARGS='<command> ...'` uses the same environment. The root
+`pyproject.toml` and `uv.lock` define its dependencies.
 
 ## Source map
 
@@ -94,7 +95,7 @@ the [notebook](../summary.ipynb) contains the V0–V4 recipes.
 Traffic manifests must use `schema_version: 1` and explicit `hosts` metadata. Regenerate
 older datasets that lack these fields; addresses are not inferred from captures.
 
-Start [Ryu](../ryu/README.md) and [Mininet](../mininet/README.md)
+Start the [controllers](../osken/README.md) and [Mininet](../mininet/README.md)
 with the generated network before running experiments:
 
 ```sh
@@ -124,7 +125,7 @@ Outputs and run logs are stored under `models/` and `eval/`; see the
 Open `summary.ipynb` using this environment. To register its kernel:
 
 ```sh
-EAGLE/.venv/bin/python -m ipykernel install --user --name eagle --display-name EAGLE
+.venv/bin/python -m ipykernel install --user --name eagle --display-name EAGLE
 ```
 
 Run `make test` from the root. The tests exercise preparation, CPU learning,

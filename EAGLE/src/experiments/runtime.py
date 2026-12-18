@@ -31,6 +31,6 @@ def make_environment(
         network,
         settings,
         ControllerClient(network),
-        SocketCommander(args.mininet_socket, args.ryu_socket),
+        SocketCommander(args.mininet_socket, args.osken_socket),
         encoder,
     )

@@ -2,34 +2,35 @@
 
 import json
 import os
+import threading
 import time
-from typing import Any, Dict, Optional, Union
+from typing import Any
 from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
-from ryu.api import EagleApi
-from ryu.app.wsgi import WSGIApplication
-from ryu.base import app_manager
-from ryu.controller import ofp_event
-from ryu.controller.controller import Datapath
-from ryu.controller.handler import DEAD_DISPATCHER, MAIN_DISPATCHER, set_ev_cls
-from ryu.lib import hub
-from ryu.network import load_network
-from ryu.ofproto import ofproto_v1_3, ofproto_v1_5
-from ryu.openflow_rules import (
+from os_ken.base import app_manager
+from os_ken.controller import ofp_event
+from os_ken.controller.controller import Datapath
+from os_ken.controller.handler import DEAD_DISPATCHER, MAIN_DISPATCHER, set_ev_cls
+from os_ken.lib import hub
+from os_ken.ofproto import ofproto_v1_3, ofproto_v1_5
+
+from osken.api import serve
+from osken.network import load_network
+from osken.openflow_rules import (
     apply_forwarding_rules,
     port_is_up,
     request_master,
     request_slave,
 )
-from ryu.routing import ForwardingRules, plan_forwarding_rules
-from ryu.telemetry import Telemetry, compute_link_utilization
-from ryu.topology_state import TopologyState
+from osken.routing import ForwardingRules, plan_forwarding_rules
+from osken.telemetry import Telemetry, compute_link_utilization
+from osken.topology_state import TopologyState
 
 OPENFLOW_VERSION = "1.5"
 
 
-class EagleController(app_manager.RyuApp):
+class EagleController(app_manager.OSKenApp):
     """Own OpenFlow datapaths, peer state, forwarding rules, and telemetry for one controller."""
 
     OFP_VERSIONS = [  # noqa: RUF012
@@ -37,10 +38,13 @@ class EagleController(app_manager.RyuApp):
             OPENFLOW_VERSION
         ],
     ]
-    _CONTEXTS = {"wsgi": WSGIApplication}  # noqa: RUF012
 
     def __init__(self, *args, **kwargs) -> None:
-        """Load the network and start independent telemetry and peer reconciliation loops."""
+        """Load the network and prepare telemetry, peer reconciliation, and HTTP state.
+
+        Native os-ken threads run event handlers, the reconciliation loop, and HTTP
+        requests concurrently, so shared state is only touched while holding lock.
+        """
         super().__init__(*args, **kwargs)
         self.network = load_network(os.environ["EAGLE_NETWORK"])
         self.controller_id = os.environ["EAGLE_CONTROLLER_ID"]
@@ -65,13 +69,25 @@ class EagleController(app_manager.RyuApp):
         self.pending_barriers = {}
         self.rule_timing = {}
         self.route_error = None
-        self.lock = hub.Semaphore()
+        self.lock = threading.RLock()
+        self.stopping = threading.Event()
         self.http = build_opener(ProxyHandler({}))
-        kwargs["wsgi"].register(EagleApi, {"app": self})
+        self.server = None
 
     def start(self) -> None:
+        """Start the event loop, reconciliation loop, and HTTP API."""
         super().start()
         self.threads.append(hub.spawn(self._run))
+        row = self.network.controllers[self.controller_id]
+        self.server = serve(self, row.get("listen_host", row["host"]), row["http_port"])
+
+    def stop(self) -> None:
+        """Stop the HTTP API and loops; os-ken cannot kill native threads."""
+        self.stopping.set()
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+        super().stop()
 
     @set_ev_cls(ofp_event.EventOFPStateChange, [MAIN_DISPATCHER, DEAD_DISPATCHER])
     def on_datapath_state(self, event: ofp_event.EventOFPStateChange) -> None:
@@ -178,17 +194,15 @@ class EagleController(app_manager.RyuApp):
     @set_ev_cls(ofp_event.EventOFPFlowDescStatsReply, MAIN_DISPATCHER)
     def on_stats(
         self,
-        event: Union[
-            ofp_event.EventOFPPortStatsReply,
-            ofp_event.EventOFPFlowStatsReply,
-            ofp_event.EventOFPFlowDescStatsReply,
-        ],
+        event: ofp_event.EventOFPPortStatsReply
+        | ofp_event.EventOFPFlowStatsReply
+        | ofp_event.EventOFPFlowDescStatsReply,
     ) -> None:
         """Pass multipart replies to the active poll round for this datapath."""
         with self.lock:
             self.telemetry.receive(event.msg)
 
-    def presence(self) -> Dict[str, Any]:
+    def presence(self) -> dict[str, Any]:
         """Describe local ports, action revisions, and network identity for peer reconciliation."""
         return {
             "schema_version": 1,
@@ -213,7 +227,7 @@ class EagleController(app_manager.RyuApp):
         for peer, item in self.network.controllers.items():
             if peer == self.controller_id:
                 continue
-            url = "http://{}:{}/network/state".format(item["host"], item["http_port"])
+            url = f"http://{item['host']}:{item['http_port']}/network/state"
             try:
                 with self.http.open(url, timeout=timeout) as response:
                     frame = json.load(response)
@@ -230,8 +244,11 @@ class EagleController(app_manager.RyuApp):
                 self.logger.debug("Peer %s unavailable: %s", peer, error)
 
     def _run(self) -> None:
-        """Interleave peer reconciliation and telemetry polls until the controller stops."""
-        while True:
+        """Interleave peer reconciliation and telemetry polls until the controller stops.
+
+        Peer HTTP requests run outside the lock; only this thread touches self.peers.
+        """
+        while not self.stopping.is_set():
             try:
                 self._pull_peers()
                 with self.lock:
@@ -241,7 +258,7 @@ class EagleController(app_manager.RyuApp):
                 with self.lock:
                     self.topology_key = None
                     self.telemetry.reset()
-            hub.sleep(self.network.telemetry["peer_poll_seconds"])
+            self.stopping.wait(self.network.telemetry["peer_poll_seconds"])
 
     def _reconcile(self) -> None:
         """Merge peer actions, elect owners, and reconcile OpenFlow rules after topology changes."""
@@ -314,8 +331,8 @@ class EagleController(app_manager.RyuApp):
 
     def _dispatch_rules(
         self,
-        datapaths: Dict[str, Datapath],
-        rules: Dict[str, ForwardingRules],
+        datapaths: dict[str, Datapath],
+        rules: dict[str, ForwardingRules],
         now: float,
     ) -> None:
         """Send rule updates and a barrier while tracking errors by transaction ID."""
@@ -339,7 +356,7 @@ class EagleController(app_manager.RyuApp):
             "dispatched_at": time.time(),
         }
 
-    def stats(self, slot: str) -> Optional[Dict[str, Any]]:  # noqa: C901
+    def stats(self, slot: str) -> dict[str, Any] | None:  # noqa: C901
         """Publish a coherent slot snapshot from active topology and a completed poll round."""
         if (
             self.topology.owners.get(slot) != self.controller_id

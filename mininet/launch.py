@@ -26,8 +26,8 @@ def main() -> None:
         "--cli", action="store_true", help="Open an interactive Mininet CLI"
     )
     args = parser.parse_args()
-    if os.geteuid() != 0 or sys.prefix != sys.base_prefix:
-        parser.error("Use sudo python3 with the system Mininet installation")
+    if os.geteuid() != 0 or sys.prefix != sys.base_prefix or sys.version_info < (3, 13):
+        parser.error("Use sudo python3 (3.13+) with the system Mininet installation")
     from mininet.cli import CLI
     from mininet.link import TCLink
     from mininet.net import Mininet

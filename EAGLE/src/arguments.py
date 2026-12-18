@@ -27,7 +27,7 @@ def add_runtime_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--settings", type=Path, default=DEFAULT_SETTINGS)
     parser.add_argument("--seed", type=int, default=config.SEED)
     parser.add_argument("--mininet-socket", type=Path)
-    parser.add_argument("--ryu-socket", type=Path)
+    parser.add_argument("--osken-socket", type=Path)
     parser.add_argument("--device", default="auto", help="auto, cpu, cuda, or cuda:N")
 
 

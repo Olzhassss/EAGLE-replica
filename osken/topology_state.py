@@ -1,11 +1,11 @@
 """Track forwarding state and logical slot ownership for a configured network."""
 
-from typing import Any, Dict, List, Tuple, Union
+from typing import Any
 
 import networkx as nx
 from network_schema import valid_support_action
 
-from ryu.network import Network
+from osken.network import Network
 
 
 class TopologyState:
@@ -22,7 +22,7 @@ class TopologyState:
         self.owners = {}
         self.connected = set()
 
-    def merge_resources(self, presence: Dict[str, Dict[str, Any]]) -> None:
+    def merge_resources(self, presence: dict[str, dict[str, Any]]) -> None:
         """Accept the latest acknowledged action for each logical controller slot."""
         for slot, update in presence.items():
             current = self.resources.get(slot)
@@ -37,8 +37,8 @@ class TopologyState:
         self,
         slot: str,
         action: int,
-        revision: List[Union[int, str]],
-    ) -> Dict[str, Any]:
+        revision: list[int | str],
+    ) -> dict[str, Any]:
         """Advance an action revision only when the domain's support mask changes."""
         if not valid_support_action(self.network.controllers[slot], action):
             raise ValueError("Action is outside the domain's support-switch space")
@@ -47,7 +47,7 @@ class TopologyState:
             self.resources[slot] = {"action": action, "revision": revision}
         return self.resources[slot]
 
-    def update_presence(self, frames: Dict[str, Dict[str, Any]]) -> None:
+    def update_presence(self, frames: dict[str, dict[str, Any]]) -> None:
         """Elect physical controllers and rebuild the forwarding graph.
 
         All switches connect to each configured controller. A live primary keeps
@@ -109,7 +109,7 @@ class TopologyState:
                 observed.add_edge(source, target, **edge)
         return observed
 
-    def resource_usage(self, slot: str) -> Tuple[int, int]:
+    def resource_usage(self, slot: str) -> tuple[int, int]:
         """Count active local switches and ports for modeled power."""
         switches = [
             node

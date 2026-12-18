@@ -75,15 +75,15 @@ class NumericalContracts(unittest.TestCase):
     def test_commander_discovers_launcher_addresses_with_overrides(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "mininet").mkdir()
-            (root / "mininet/.socket").write_text("/tmp/mininet.sock\n")
-            (root / ".socket").write_text("/tmp/ryu.sock")
+            for service in ("mininet", "osken"):
+                (root / service).mkdir()
+                (root / service / ".socket").write_text(f"/tmp/{service}.sock\n")
             with patch("EAGLE.src.communication.socket_commander.ROOT", root):
                 commander = SocketCommander()
                 self.assertEqual(commander.mininet_socket, Path("/tmp/mininet.sock"))
-                self.assertEqual(commander.ryu_socket, Path("/tmp/ryu.sock"))
+                self.assertEqual(commander.osken_socket, Path("/tmp/osken.sock"))
                 self.assertEqual(
-                    SocketCommander(ryu_socket="/tmp/override.sock").ryu_socket,
+                    SocketCommander(osken_socket="/tmp/override.sock").osken_socket,
                     Path("/tmp/override.sock"),
                 )
                 self.assertIsNone(SocketCommander(discover=False).mininet_socket)

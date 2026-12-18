@@ -1,19 +1,17 @@
 """Pure planning for Ethernet flows in the active network graph."""
 
-from typing import Dict, Tuple
-
 import crc32c
 import networkx as nx
 
-from ryu.network import Network
+from osken.network import Network
 
-ForwardingRules = Dict[Tuple[str, str], int]
+ForwardingRules = dict[tuple[str, str], int]
 
 
 def plan_forwarding_rules(
     graph: nx.Graph,
     network: Network,
-) -> Dict[str, ForwardingRules]:
+) -> dict[str, ForwardingRules]:
     """Map each active switch to {(source MAC, destination MAC): output port}.
 
     Pick one end-to-end shortest path for each ordered host pair. Prefer paths

@@ -405,7 +405,7 @@ class PipelineTests(unittest.TestCase):
                 device="cpu",
                 workers="local",
                 mininet_socket=None,
-                ryu_socket=None,
+                osken_socket=None,
             )
             pool = MagicMock()
             pool.__enter__.return_value = pool

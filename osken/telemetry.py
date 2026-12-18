@@ -1,19 +1,20 @@
 """OpenFlow counter samples, coherent poll windows, and rate conversion."""
 
 import time
-from typing import Any, Dict, Union
+from typing import Any
 
-from ryu.controller.controller import Datapath
-from ryu.network import Network
-from ryu.ofproto import ofproto_v1_3_parser, ofproto_v1_5, ofproto_v1_5_parser
-from ryu.openflow_rules import COOKIE, COOKIE_MASK, TABLE_ID
+from os_ken.controller.controller import Datapath
+from os_ken.ofproto import ofproto_v1_3_parser, ofproto_v1_5, ofproto_v1_5_parser
 
-StatsReply = Union[
-    ofproto_v1_3_parser.OFPFlowStatsReply,
-    ofproto_v1_3_parser.OFPPortStatsReply,
-    ofproto_v1_5_parser.OFPFlowDescStatsReply,
-    ofproto_v1_5_parser.OFPPortStatsReply,
-]
+from osken.network import Network
+from osken.openflow_rules import COOKIE, COOKIE_MASK, TABLE_ID
+
+StatsReply = (
+    ofproto_v1_3_parser.OFPFlowStatsReply
+    | ofproto_v1_3_parser.OFPPortStatsReply
+    | ofproto_v1_5_parser.OFPFlowDescStatsReply
+    | ofproto_v1_5_parser.OFPPortStatsReply
+)
 
 
 class Telemetry:
@@ -32,7 +33,7 @@ class Telemetry:
     def reset(self) -> None:
         self.pending = self.previous = self.latest = None
 
-    def request_round(self, datapaths: Dict[str, Datapath], generation: int) -> None:
+    def request_round(self, datapaths: dict[str, Datapath], generation: int) -> None:
         """Issue paired port and flow polls for every currently owned datapath."""
         started = time.time()
         self.pending = {
@@ -120,7 +121,7 @@ class Telemetry:
             self.pending = None
             self._publish(poll)
 
-    def _publish(self, current: Dict[str, Any]) -> None:
+    def _publish(self, current: dict[str, Any]) -> None:
         """Derive counter deltas and delivered-byte rates over a coherent completed poll window."""
         previous = self.previous
         self.previous = current

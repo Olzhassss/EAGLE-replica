@@ -33,7 +33,7 @@ class SwitchEvaluationTests(unittest.TestCase):
             settings=DEFAULT_SETTINGS,
             device="cpu",
             mininet_socket=None,
-            ryu_socket=None,
+            osken_socket=None,
         )
         return argparse.Namespace(**dict(values, **updates))
 

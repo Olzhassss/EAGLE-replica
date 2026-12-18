@@ -1,32 +1,35 @@
 """Topology, forwarding, and counter calculations without live switches."""
 
-import threading
 import json
+import os
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
-from ryu.ofproto import (
+from os_ken.ofproto import (
     ofproto_v1_3,
     ofproto_v1_3_parser,
     ofproto_v1_5,
     ofproto_v1_5_parser,
 )
-from webob import Request
 
-from ryu.api import EagleApi
-from ryu.eagle_controller import EagleController
-from ryu.network import load_network
-from ryu.openflow_rules import (
+from osken import run
+from osken.api import put_actions, serve
+from osken.eagle_controller import EagleController
+from osken.network import load_network
+from osken.openflow_rules import (
     COOKIE,
     apply_forwarding_rules,
     request_master,
     request_slave,
 )
-from ryu.routing import plan_forwarding_rules
-from ryu.telemetry import Telemetry, compute_link_utilization, counter_delta
-from ryu.topology_state import TopologyState
+from osken.routing import plan_forwarding_rules
+from osken.telemetry import Telemetry, compute_link_utilization, counter_delta
+from osken.topology_state import TopologyState
 
 
 SOURCE = (
@@ -41,6 +44,16 @@ class ControllerContracts(unittest.TestCase):
         ports = {name: list(self.network.ports[name]) for name in self.network.switches}
         self.frames = {slot: {"ports": ports} for slot in self.network.controllers}
         self.topology.update_presence(self.frames)
+
+    def app(self, topology: TopologyState | None = None) -> SimpleNamespace:
+        return SimpleNamespace(
+            network=self.network,
+            controller_id="c0",
+            topology=topology or self.topology,
+            lock=threading.RLock(),
+            telemetry=Mock(),
+            sequence=0,
+        )
 
     def test_active_observation_and_routing_remove_disabled_support(self) -> None:
         self.topology.set_support_action("c0", 0, [1, "c0"])
@@ -99,26 +112,15 @@ class ControllerContracts(unittest.TestCase):
         self.network.controllers["c0"]["initial_action"] = 3
         topology = TopologyState(self.network)
         topology.update_presence(self.frames)
-        api = EagleApi.__new__(EagleApi)
-        api.app = SimpleNamespace(
-            network=self.network,
-            controller_id="c0",
-            topology=topology,
-            lock=threading.Lock(),
-            telemetry=Mock(),
-            sequence=0,
-        )
+        app = self.app(topology)
         for payload in ([2], [4], [-1], [True], [1.5], [1, 0], {}):
-            request = Request.blank(
-                "/model/actions?controller_id=c0",
-                method="PUT",
-                content_type="application/json",
-                body=json.dumps(payload).encode(),
+            status, _ = put_actions(
+                app, {"controller_id": "c0"}, json.dumps(payload).encode()
             )
-            response = api.put_actions(request)
-            self.assertEqual(response.status_int, 200 if payload == [2] else 400)
+            self.assertEqual(status, 200 if payload == [2] else 400)
+        self.assertEqual(put_actions(app, {}, b"not json")[0], 400)
         self.assertEqual(topology.resources["c0"]["action"], 2)
-        self.assertEqual(api.app.sequence, 1)
+        self.assertEqual(app.sequence, 1)
 
     def test_counter_rates_and_reset(self) -> None:
         self.assertEqual(counter_delta(5, 10), 5)
@@ -128,7 +130,7 @@ class ControllerContracts(unittest.TestCase):
 
     def test_empty_controller_publishes_a_coherent_poll_window(self) -> None:
         telemetry = Telemetry(self.network)
-        with patch("ryu.telemetry.time.time", side_effect=[10.0, 11.0]):
+        with patch("osken.telemetry.time.time", side_effect=[10.0, 11.0]):
             telemetry.request_round({}, generation=1)
             self.assertIsNone(telemetry.latest)
             telemetry.request_round({}, generation=1)
@@ -137,39 +139,65 @@ class ControllerContracts(unittest.TestCase):
         self.assertEqual(telemetry.latest["ports"], {})
         self.assertEqual(telemetry.latest["flows"], {})
 
-    def test_http_action_acknowledges_the_network_identity(self) -> None:
-        api = EagleApi.__new__(EagleApi)
-        api.app = SimpleNamespace(
-            network=self.network,
-            controller_id="c0",
-            topology=self.topology,
-            lock=threading.Lock(),
-            telemetry=Mock(),
-            sequence=0,
-        )
-        request = Request.blank(
-            "/model/actions?controller_id=c0&network=" + self.network.fingerprint,
-            method="PUT",
-            content_type="application/json",
-            body=b"[0]",
-        )
-        response = api.put_actions(request)
-        self.assertEqual(response.status_int, 200)
-        self.assertEqual(response.json["network"], self.network.fingerprint)
-        self.assertEqual(response.json["action"], 0)
-        self.assertTrue(response.json["changed"])
-        api.app.telemetry.reset.assert_called_once_with()
+    def test_http_server_acknowledges_the_network_identity(self) -> None:
+        app = self.app()
+        server = serve(app, "127.0.0.1", 0)
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            url = f"{base}/model/actions?network={self.network.fingerprint}"
+            with urlopen(Request(url, data=b"[0]", method="PUT"), timeout=5) as response:
+                reply = json.load(response)
+            for path, status in (
+                ("/model/actions?network=another-network", 409),
+                ("/unknown", 404),
+            ):
+                request = Request(base + path, data=b"[0]", method="PUT")
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(request, timeout=5)
+                self.assertEqual(error.exception.code, status)
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(reply["network"], self.network.fingerprint)
+        self.assertEqual(reply["action"], 0)
+        self.assertTrue(reply["changed"])
+        app.telemetry.reset.assert_called_once_with()
 
-    def test_http_action_rejects_a_different_network(self) -> None:
-        api = EagleApi.__new__(EagleApi)
-        api.app = SimpleNamespace(network=self.network, controller_id="c0")
-        request = Request.blank(
-            "/model/actions?controller_id=c0&network=another-network",
-            method="PUT",
-            content_type="application/json",
-            body=b"[0]",
+    def test_controller_process_binds_the_configured_openflow_endpoint(self) -> None:
+        environment = {"EAGLE_NETWORK": str(SOURCE), "EAGLE_CONTROLLER_ID": "c1"}
+        row = self.network.controllers["c1"]
+        with (
+            patch.dict(os.environ, environment),
+            patch("osken.run.cfg.CONF") as conf,
+            patch("osken.run.AppManager.run_apps") as run_apps,
+        ):
+            run.main()
+        args = conf.call_args.kwargs["args"]
+        options = dict(zip(args[::2], args[1::2], strict=True))
+        self.assertEqual(
+            options,
+            {
+                "--ofp-listen-host": row.get("listen_host", row["host"]),
+                "--ofp-tcp-listen-port": str(row["openflow_port"]),
+            },
         )
-        self.assertEqual(api.put_actions(request).status_int, 409)
+        run_apps.assert_called_once_with(["osken.eagle_controller"])
+
+    def test_reconciliation_loop_exits_when_stopping(self) -> None:
+        controller = SimpleNamespace(
+            stopping=threading.Event(),
+            network=self.network,
+            lock=threading.RLock(),
+            logger=Mock(),
+            _pull_peers=Mock(),
+            _reconcile=Mock(),
+        )
+        controller._reconcile.side_effect = controller.stopping.set
+        thread = threading.Thread(target=EagleController._run, args=(controller,))
+        thread.start()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        controller._pull_peers.assert_called_once_with()
 
     def test_snapshot_counts_delivered_bytes_and_uses_poll_duration(self) -> None:
         edge = self.topology.active["s6"]["s9"]

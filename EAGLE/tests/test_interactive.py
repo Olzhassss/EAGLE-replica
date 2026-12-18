@@ -1,4 +1,4 @@
-"""Exercise manual-traffic inference without Mininet or Ryu processes."""
+"""Exercise manual-traffic inference without Mininet or controller processes."""
 
 import argparse
 import copy

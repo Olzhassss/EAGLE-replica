@@ -5,34 +5,38 @@
 - Work from the repository root. `EAGLE/__main__.py` dispatches `python -m EAGLE`.
 - `EAGLE/src/` owns preparation, models, training, experiments, communication,
   measurement, and evaluation. Use absolute imports under `EAGLE.src`.
-- `mininet/` is the emulation service for Linux system Python 3.10+.
-  `ryu/` is the OpenFlow service for a dedicated Python 3.7 environment.
-  Keep the directory names `mininet/` and `ryu/` as requested by the user.
-  Their `__init__.py` files extend the package paths to include installed libraries.
-  Keep the local Ryu app in `ryu/eagle_controller.py`; `ryu.controller` belongs
-  to the upstream library.
-- Components share JSON and HTTP/Unix socket protocols. Do not import EAGLE's
-  modern Python modules into the Ryu or Mininet processes.
-- `network_schema.py` is the shared, dependency-free network/action contract.
-  Keep it Python 3.7 compatible so all three runtimes can validate the same data.
+- `osken/` is the OpenFlow service on os-ken 5. It shares the root uv environment
+  (`pyproject.toml`, `uv.lock`, Python 3.14 via `mise.toml`, 3.13 fallback) with
+  EAGLE. Import the library as `os_ken.*` and local modules as `osken.*`.
+  os-ken 5 has no WSGI app or `osken-manager`: `osken/run.py` configures
+  `os_ken.cfg.CONF` and calls `AppManager.run_apps`, and `osken/api.py` is a
+  standard-library HTTP server. Its hub uses native threads that cannot be killed:
+  guard shared controller state with the app's lock and end loops with events.
+- `mininet/` is the emulation service for Linux system Python 3.13+ with apt Mininet.
+  Keep it out of the uv environment and dependent only on the standard library.
+  Keep the directory name `mininet/`; its `__init__.py` extends the package path
+  to include the system library.
+- Components share JSON and HTTP/Unix socket protocols. Do not import EAGLE
+  modules into the controller or Mininet processes.
+- `network_schema.py` is the shared, dependency-free network/action contract that
+  all three processes use to validate the same data.
 - `settings/` contains runtime presets; `EAGLE/src/config.py` contains preparation
   constants; `EAGLE/src/paths.py` resolves repository inputs and outputs.
 
 ## Development and verification
 
 ```sh
-uv sync --locked --project EAGLE
-EAGLE/.venv/bin/python -m EAGLE --help
+uv sync --locked
+.venv/bin/python -m EAGLE --help
 make test
-make test-ryu
+make requirements  # after dependency changes; never hand-edit requirements.txt
 ```
 
-The Makefile accepts `PYTHON` and `RYU_PYTHON` overrides for existing environments.
-Ryu setup is documented in `ryu/README.md`. Its code must remain
-Python 3.7 compatible: use `typing` containers and `Optional`/`Union` there.
-Mininet runner code must remain compatible with system Python 3.10+.
+The Makefile accepts `PYTHON` (venv) and `SYSTEM_PYTHON` (Mininet) overrides.
+Manage dependencies with `uv add`/`uv remove`; one ruff configuration covers EAGLE
+and `osken/`, and `mininet/pyproject.toml` holds the Mininet runner's own.
 
-Tests live in `EAGLE/tests`, `mininet/tests`, and `ryu/tests`.
+Tests live in `EAGLE/tests`, `osken/tests`, and `mininet/tests`.
 They use fixtures/mocks and a local Unix socket, without live controllers or
 root. Run the affected suites, and exercise CLI help when changing entry points.
 Validate notebook code cells without running experiments as part of routine

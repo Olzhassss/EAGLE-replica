@@ -1,10 +1,9 @@
-"""Read the generated network document into the Ryu graph and port index."""
+"""Read the generated network document into the controller graph and port index."""
 
 import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Union
 
 import networkx as nx
 from network_schema import validate_support_layout
@@ -23,7 +22,7 @@ class Network:
     telemetry: dict
 
 
-def load_network(path: Union[str, Path]) -> Network:
+def load_network(path: str | Path) -> Network:
     """Build the switch/host graph and index each local port by its neighbor."""
     raw = Path(path).read_bytes()
     data = json.loads(raw)

@@ -1,11 +1,10 @@
 """Translate EAGLE's forwarding plan into OpenFlow messages."""
 
-from typing import Optional, Union
+from os_ken.controller.controller import Datapath
+from os_ken.ofproto.ofproto_v1_3_parser import OFPPort as OFPPort13
+from os_ken.ofproto.ofproto_v1_5_parser import OFPPort as OFPPort15
 
-from ryu.controller.controller import Datapath
-from ryu.ofproto.ofproto_v1_3_parser import OFPPort as OFPPort13
-from ryu.ofproto.ofproto_v1_5_parser import OFPPort as OFPPort15
-from ryu.routing import ForwardingRules
+from osken.routing import ForwardingRules
 
 COOKIE = 0x4541474C45
 COOKIE_MASK = (1 << 64) - 1
@@ -39,7 +38,7 @@ def request_slave(datapath: Datapath, generation_id: int) -> None:
 
 def apply_forwarding_rules(
     datapath: Datapath,
-    previous: Optional[ForwardingRules],
+    previous: ForwardingRules | None,
     desired: ForwardingRules,
 ) -> None:
     """Send changed rules only. A new owner rebuilds EAGLE's table entries."""
@@ -91,7 +90,7 @@ def apply_forwarding_rules(
         )
 
 
-def port_is_up(datapath: Datapath, port: Union[OFPPort13, OFPPort15]) -> bool:
+def port_is_up(datapath: Datapath, port: OFPPort13 | OFPPort15) -> bool:
     """Return whether OpenFlow configuration and observed link state both permit traffic."""
     ofp = datapath.ofproto
     return not (port.config & ofp.OFPPC_PORT_DOWN or port.state & ofp.OFPPS_LINK_DOWN)
